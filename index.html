@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>배틀프로그</title>
+<style>
+*{box-sizing:border-box}
+body{
+ margin:0;
+ background:#83dce7;
+ font-family:Arial,sans-serif;
+ display:grid;
+ place-items:center;
+ min-height:100vh;
+}
+#menu{
+ position:relative;
+ width:min(100vw,1200px);
+}
+#menu img{
+ display:block;
+ width:100%;
+}
+.hit{
+ position:absolute;
+ background:transparent;
+ border:0;
+ cursor:pointer;
+}
+#play{
+ left:38%;top:63%;
+ width:24%;height:15%;
+}
+#shop{
+ left:1%;top:52%;
+ width:9%;height:15%;
+}
+#character{
+ left:1%;top:68%;
+ width:9%;height:15%;
+}
+#panel{
+ background:white;
+ border-radius:20px;
+ padding:24px;
+ text-align:center;
+}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+
+<div id="menu">
+<img id="bg" alt="배틀프로그 시작 화면">
+<button class="hit" id="play"
+ onclick="openPanel('1대1 대전')"
+ aria-label="플레이"></button>
+<button class="hit" id="shop"
+ onclick="openPanel('상점')"
+ aria-label="상점"></button>
+<button class="hit" id="character"
+ onclick="openPanel('캐릭터')"
+ aria-label="캐릭터"></button>
+</div>
+
+<div id="panel" hidden>
+<h1 id="name"></h1>
+<p>준비 중이야!</p>
+<button onclick="goBack()">돌아가기</button>
+</div>
+
+<script>
+document.getElementById("bg").src =
+"file_0000000072949211a4ed4a40a2cbb70d.png";
+
+function openPanel(name){
+ document.getElementById("menu").hidden=true;
+ document.getElementById("panel").hidden=false;
+ document.getElementById("name").textContent=name;
+}
+
+function goBack(){
+ document.getElementById("menu").hidden=false;
+ document.getElementById("panel").hidden=true;
+}
+</script>
+</body>
+</html>
