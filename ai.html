@@ -903,5 +903,21 @@ function loop(time){
 reset();
 requestAnimationFrame(loop);
 </script>
+window.addEventListener("error", function(e){
+  const errorBox = document.createElement("div");
+  errorBox.style.cssText = `
+    position:fixed;
+    inset:0;
+    background:#222;
+    color:white;
+    padding:20px;
+    z-index:99999;
+    overflow:auto;
+  `;
+  errorBox.textContent =
+    "게임 오류: " + e.message +
+    " / 줄 번호: " + e.lineno;
+  document.body.appendChild(errorBox);
+});
 </body>
 </html>
