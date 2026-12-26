@@ -4,37 +4,29 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
 <title>배틀프로그 AI 대전</title>
-
 <style>
-*{
- box-sizing:border-box;
-}
-
-body{
+*{box-sizing:border-box}
+html,body{
  margin:0;
- background:#83dce7;
- font-family:Arial,sans-serif;
+ width:100%;
+ height:100%;
  overflow:hidden;
+ background:#83cf78;
  touch-action:none;
 }
-
 #arena{
- position:absolute;
- inset:8px;
+ position:fixed;
+ inset:0;
  background:#83cf78;
- border:3px solid #487a40;
- border-radius:16px;
  overflow:hidden;
 }
-
 .frog{
  position:absolute;
  font-size:36px;
  transform:translate(-50%,-50%);
 }
-
 #stick{
- position:absolute;
+ position:fixed;
  left:22px;
  bottom:22px;
  width:80px;
@@ -45,7 +37,6 @@ body{
  touch-action:none;
  user-select:none;
 }
-
 #knob{
  position:absolute;
  left:50%;
@@ -57,9 +48,19 @@ body{
  transform:translate(-50%,-50%);
  pointer-events:none;
 }
+#full{
+ position:fixed;
+ top:12px;
+ right:12px;
+ padding:10px 16px;
+ border:0;
+ border-radius:10px;
+ background:#234b35;
+ color:white;
+ font-size:16px;
+}
 </style>
 </head>
-
 <body>
 
 <div id="arena">
@@ -67,9 +68,8 @@ body{
  <div class="frog" id="enemy">🐸</div>
 </div>
 
-<div id="stick">
- <div id="knob"></div>
-</div>
+<div id="stick"><div id="knob"></div></div>
+<button id="full">전체화면</button>
 
 <script>
 const arena=document.getElementById("arena");
@@ -77,6 +77,26 @@ const player=document.getElementById("player");
 const enemy=document.getElementById("enemy");
 const stick=document.getElementById("stick");
 const knob=document.getElementById("knob");
+const full=document.getElementById("full");
+
+full.onclick=async()=>{
+ try{
+  if(document.fullscreenElement){
+   await document.exitFullscreen();
+  }else if(document.documentElement.requestFullscreen){
+   await document.documentElement.requestFullscreen();
+  }else{
+   alert("이 브라우저는 전체화면을 지원하지 않아.");
+  }
+ }catch(e){
+  alert("전체화면을 실행할 수 없어.");
+ }
+};
+
+document.addEventListener("fullscreenchange",()=>{
+ full.textContent=document.fullscreenElement
+  ?"전체화면 해제":"전체화면";
+});
 
 let x=.35,y=.5,ex=.75,ey=.5;
 let dx=0,dy=0,active=null,last=0;
@@ -87,15 +107,12 @@ function steer(e){
  let b=e.clientY-r.top-r.height/2;
  const length=Math.hypot(a,b);
  const limit=24;
-
  if(length>limit){
   a*=limit/length;
   b*=limit/length;
  }
-
  dx=a/limit;
  dy=b/limit;
-
  knob.style.transform=
   `translate(-50%,-50%) translate(${a}px,${b}px)`;
 }
@@ -106,18 +123,15 @@ stick.onpointerdown=e=>{
  stick.setPointerCapture(active);
  steer(e);
 };
-
 stick.onpointermove=e=>{
  if(e.pointerId===active)steer(e);
 };
-
 function stop(e){
  if(e.pointerId!==active)return;
  active=null;
  dx=dy=0;
  knob.style.transform="translate(-50%,-50%)";
 }
-
 stick.onpointerup=stop;
 stick.onpointercancel=stop;
 stick.onlostpointercapture=stop;
@@ -126,42 +140,32 @@ function place(el,a,b){
  el.style.left=a*100+"%";
  el.style.top=b*100+"%";
 }
-
 function clamp(v,min,max){
  return Math.max(min,Math.min(max,v));
 }
-
 function frame(t){
  const dt=last?Math.min((t-last)/1000,.05):0;
  last=t;
-
  const w=arena.clientWidth;
  const h=arena.clientHeight;
-
  const mx=Math.min(.45,20/w);
  const my=Math.min(.45,20/h);
 
  x=clamp(x+dx*150*dt/w,mx,1-mx);
  y=clamp(y+dy*150*dt/h,my,1-my);
 
- const a=(x-ex)*w;
- const b=(y-ey)*h;
+ const a=(x-ex)*w,b=(y-ey)*h;
  const d=Math.hypot(a,b);
-
  if(d>40){
   const step=Math.min(85*dt,d-40);
   ex+=a/d*step/w;
   ey+=b/d*step/h;
  }
-
  place(player,x,y);
  place(enemy,ex,ey);
-
  requestAnimationFrame(frame);
 }
-
 requestAnimationFrame(frame);
 </script>
-
 </body>
 </html>
