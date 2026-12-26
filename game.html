@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>배틀프로그</title>
+<style>
+*{box-sizing:border-box}
+body{
+ margin:0;
+ background:#83dce7;
+ font-family:Arial,sans-serif;
+ display:grid;
+ place-items:center;
+ min-height:100vh;
+}
+#menu{position:relative;width:min(100vw,1200px)}
+#menu img{display:block;width:100%}
+.hit{position:absolute;background:transparent;border:0}
+#play{left:38%;top:63%;width:24%;height:15%}
+#shop{left:1%;top:52%;width:9%;height:15%}
+#character{left:1%;top:68%;width:9%;height:15%}
+#panel{width:95%;text-align:center;background:white;padding:16px;border-radius:20px}
+#arena{
+ position:relative;
+ height:250px;
+ background:#83cf78;
+ border:3px solid #487a40;
+ border-radius:12px;
+ overflow:hidden;
+}
+#frog{position:absolute;left:45%;top:55%;font-size:40px}
+button{cursor:pointer}
+.controls button{
+ font-size:25px;
+ padding:10px 18px;
+ margin:4px;
+}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+
+<div id="menu">
+<img src="file_0000000072949211a4ed4a40a2cbb70d.png" alt="배틀프로그">
+<button class="hit" id="play" onclick="startGame()"></button>
+<button class="hit" id="shop" onclick="alert('상점 준비 중!')"></button>
+<button class="hit" id="character" onclick="alert('캐릭터 준비 중!')"></button>
+</div>
+
+<div id="panel" hidden>
+<h2>배틀프로그</h2>
+<div id="arena">
+<div id="frog">🐸</div>
+</div>
+<p>화살표를 눌러 움직여 봐!</p>
+<div class="controls">
+<button onclick="move(0,-5)">⬆️</button><br>
+<button onclick="move(-5,0)">⬅️</button>
+<button onclick="move(0,5)">⬇️</button>
+<button onclick="move(5,0)">➡️</button>
+</div>
+<button onclick="goBack()">돌아가기</button>
+</div>
+
+<script>
+let x=45,y=55;
+function startGame(){
+ document.getElementById("menu").hidden=true;
+ document.getElementById("panel").hidden=false;
+}
+function move(dx,dy){
+ x=Math.max(0,Math.min(85,x+dx));
+ y=Math.max(0,Math.min(75,y+dy));
+ const frog=document.getElementById("frog");
+ frog.style.left=x+"%";
+ frog.style.top=y+"%";
+}
+function goBack(){
+ document.getElementById("panel").hidden=true;
+ document.getElementById("menu").hidden=false;
+}
+</script>
+</body>
+</html>
