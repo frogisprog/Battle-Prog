@@ -1,0 +1,907 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>배틀프로그</title>
+<style>
+*{
+  box-sizing:border-box;
+  touch-action:none;
+  -webkit-tap-highlight-color:transparent;
+}
+html,body{
+  margin:0;
+  width:100%;
+  height:100%;
+  overflow:hidden;
+  background:#74b747;
+  font-family:Arial,sans-serif;
+}
+canvas{
+  display:block;
+  width:100vw;
+  height:100dvh;
+}
+button{
+  border:none;
+  border-radius:12px;
+  font-weight:bold;
+}
+#fullscreen{
+  position:fixed;
+  top:10px;
+  right:10px;
+  padding:10px 16px;
+  background:#222b;
+  color:white;
+}
+#result{
+  display:none;
+  position:fixed;
+  inset:0;
+  background:#0009;
+  color:white;
+  align-items:center;
+  justify-content:center;
+  flex-direction:column;
+}
+#restart{
+  padding:15px 35px;
+  background:#ffc400;
+  font-size:22px;
+}
+</style>
+</head>
+<body>
+
+<canvas id="game"></canvas>
+<button id="fullscreen">⛶ 전체 화면</button>
+
+<div id="result">
+  <h1 id="resultText"></h1>
+  <button id="restart">다시 시작</button>
+</div>
+
+<script>
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+
+let W,H,DPR;
+let player,enemy;
+let gameOver=false;
+let effects=[];
+let lastTime=0;
+
+const world={width:1400,height:900};
+const pond={x:700,y:450,rx:155,ry:105};
+const tilt=0.966;
+
+const attackRange=155;
+const attackWidth=96;
+const attackDamage=15;
+const attackCooldown=0.55;
+const dragThreshold=22;
+const bodyRadius=23;
+
+// 벽 위치
+const walls=[
+  {x:490,y:280,w:160,h:42},
+  {x:880,y:570,w:160,h:42},
+  {x:570,y:570,w:42,h:140},
+  {x:920,y:250,w:42,h:150},
+  {x:220,y:240,w:150,h:42},
+  {x:1080,y:680,w:150,h:42}
+];
+
+// 풀숲 위치
+const bushes=[
+  {x:360,y:330,w:120,h:95},
+  {x:800,y:280,w:105,h:90},
+  {x:960,y:420,w:125,h:105},
+  {x:650,y:630,w:140,h:95},
+  {x:230,y:600,w:130,h:100},
+  {x:1080,y:460,w:120,h:100}
+];
+
+const joy={id:null,x:0,y:0};
+
+const attack={
+  id:null,
+  aiming:false,
+  manual:false,
+  dx:0,dy:0,
+  startX:0,startY:0
+};
+
+function resize(){
+  W=window.innerWidth;
+  H=window.innerHeight;
+  DPR=Math.min(window.devicePixelRatio||1,2);
+  canvas.width=W*DPR;
+  canvas.height=H*DPR;
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+}
+
+window.addEventListener("resize",resize);
+resize();
+
+function reset(){
+  player={
+    x:420,y:450,hp:100,
+    speed:190,angle:0,cooldown:0
+  };
+  enemy={
+    x:1000,y:450,hp:100,
+    speed:95,angle:Math.PI,cooldown:0
+  };
+
+  joy.id=null;
+  joy.x=0;
+  joy.y=0;
+  clearAttack();
+  effects=[];
+  gameOver=false;
+  document.getElementById("result").style.display="none";
+}
+
+function scale(){
+  return Math.min(W/900,H/650);
+}
+
+function project(x,y,z=0){
+  const s=scale();
+  return{
+    x:W/2+(x-player.x)*s,
+    y:H*0.58+(y-player.y)*s*tilt-z*s
+  };
+}
+
+function ellipse(x,y,rx,ry,color){
+  ctx.beginPath();
+  ctx.ellipse(x,y,rx,ry,0,0,Math.PI*2);
+  ctx.fillStyle=color;
+  ctx.fill();
+}
+
+function inPond(x,y){
+  const dx=(x-pond.x)/(pond.rx+25);
+  const dy=(y-pond.y)/(pond.ry+25);
+  return dx*dx+dy*dy<1;
+}
+
+// 원형 캐릭터와 벽 충돌
+function wallCollision(x,y,r){
+  return walls.some(w=>{
+    const cx=Math.max(w.x,Math.min(x,w.x+w.w));
+    const cy=Math.max(w.y,Math.min(y,w.y+w.h));
+    return Math.hypot(x-cx,y-cy)<r;
+  });
+}
+
+function blocked(x,y){
+  return x<bodyRadius||
+    y<bodyRadius||
+    x>world.width-bodyRadius||
+    y>world.height-bodyRadius||
+    inPond(x,y)||
+    wallCollision(x,y,bodyRadius);
+}
+
+// 풀숲에 들어갔는지 확인
+function inBush(c){
+  return bushes.some(b=>
+    c.x>=b.x&&c.x<=b.x+b.w&&
+    c.y>=b.y&&c.y<=b.y+b.h
+  );
+}
+
+// 같은 풀숲에 있으면 서로 발견
+function sameBush(a,b){
+  return bushes.some(s=>
+    a.x>=s.x&&a.x<=s.x+s.w&&
+    a.y>=s.y&&a.y<=s.y+s.h&&
+    b.x>=s.x&&b.x<=s.x+s.w&&
+    b.y>=s.y&&b.y<=s.y+s.h
+  );
+}
+
+function visible(a,b){
+  return !inBush(b)||sameBush(a,b);
+}
+
+// 벽이 공격을 가로막는지 확인
+function segmentWall(x1,y1,x2,y2){
+  const dx=x2-x1;
+  const dy=y2-y1;
+  let first=1;
+
+  for(const w of walls){
+    let t0=0,t1=1;
+    const p=[-dx,dx,-dy,dy];
+    const q=[
+      x1-w.x,
+      w.x+w.w-x1,
+      y1-w.y,
+      w.y+w.h-y1
+    ];
+    let hit=true;
+
+    for(let i=0;i<4;i++){
+      if(Math.abs(p[i])<0.00001){
+        if(q[i]<0){hit=false;break;}
+      }else{
+        const t=q[i]/p[i];
+        if(p[i]<0)t0=Math.max(t0,t);
+        else t1=Math.min(t1,t);
+        if(t0>t1){hit=false;break;}
+      }
+    }
+
+    if(hit&&t0>=0&&t0<first)first=t0;
+  }
+  return first;
+}
+
+// 이동
+function move(c,dx,dy){
+  const oldX=c.x,oldY=c.y;
+  if(!blocked(c.x+dx,c.y))c.x+=dx;
+  if(!blocked(c.x,c.y+dy))c.y+=dy;
+
+  if(Math.hypot(c.x-oldX,c.y-oldY)>0.01){
+    c.angle=Math.atan2(c.y-oldY,c.x-oldX);
+  }
+}
+
+// 자동 조준
+function getAimAngle(){
+  if(attack.manual&&Math.hypot(attack.dx,attack.dy)>0.01){
+    return Math.atan2(attack.dy/tilt,attack.dx);
+  }
+  return Math.atan2(
+    enemy.y-player.y,
+    enemy.x-player.x
+  );
+}
+
+// 혀 공격
+function tongueAttack(a,b,angle,isEnemy){
+  if(gameOver||a.cooldown>0||a.hp<=0||b.hp<=0)return;
+
+  a.cooldown=attackCooldown;
+  a.angle=angle;
+
+  const fx=Math.cos(angle);
+  const fy=Math.sin(angle);
+  const dx=b.x-a.x;
+  const dy=b.y-a.y;
+
+  const forward=dx*fx+dy*fy;
+  const side=Math.abs(-dx*fy+dy*fx);
+
+  const range=attackRange+20;
+  const wallT=segmentWall(
+    a.x,a.y,
+    a.x+fx*range,a.y+fy*range
+  );
+  const actualRange=range*wallT;
+
+  effects.push({
+    x:a.x,y:a.y,angle,
+    range:actualRange,
+    life:0.28,maxLife:0.28,
+    enemy:isEnemy
+  });
+
+  if(visible(a,b)&&
+    forward>=0&&
+    forward<=actualRange&&
+    side<=attackWidth/2&&
+    segmentWall(a.x,a.y,b.x,b.y)>=0.999){
+    b.hp=Math.max(0,b.hp-attackDamage);
+  }
+}
+
+function firePlayer(){
+  if(gameOver||player.cooldown>0)return;
+
+  if(!attack.manual&&!visible(player,enemy)){
+    return;
+  }
+
+  tongueAttack(player,enemy,getAimAngle(),false);
+}
+
+// 적이 장애물을 피해 이동
+let avoidSide=1;
+let avoidTime=0;
+
+function canWalk(x,y,angle){
+  for(let i=1;i<=5;i++){
+    if(blocked(
+      x+Math.cos(angle)*i*9,
+      y+Math.sin(angle)*i*9
+    ))return false;
+  }
+  return true;
+}
+
+function enemyMove(dt){
+  const dx=player.x-enemy.x;
+  const dy=player.y-enemy.y;
+  const angle=Math.atan2(dy,dx);
+
+  let chosen=angle;
+
+  if(!canWalk(enemy.x,enemy.y,angle)){
+    if(avoidTime<=0){
+      avoidSide=Math.random()<0.5?-1:1;
+      avoidTime=1.5;
+    }
+
+    let found=false;
+    for(let i=1;i<=12;i++){
+      const a=angle+avoidSide*i*Math.PI/12;
+      if(canWalk(enemy.x,enemy.y,a)){
+        chosen=a;
+        found=true;
+        break;
+      }
+    }
+    if(!found)avoidSide*=-1;
+  }
+
+  avoidTime=Math.max(0,avoidTime-dt);
+
+  move(enemy,
+    Math.cos(chosen)*enemy.speed*dt,
+    Math.sin(chosen)*enemy.speed*dt
+  );
+}
+
+function update(dt){
+  if(gameOver)return;
+
+  player.cooldown=Math.max(0,player.cooldown-dt);
+  enemy.cooldown=Math.max(0,enemy.cooldown-dt);
+
+  move(player,
+    joy.x*player.speed*dt,
+    joy.y*player.speed*dt/tilt
+  );
+
+  const dx=player.x-enemy.x;
+  const dy=player.y-enemy.y;
+  const d=Math.hypot(dx,dy);
+
+  if(enemy.hp>0&&visible(enemy,player)){
+    const clear=segmentWall(
+      enemy.x,enemy.y,player.x,player.y
+    )>=0.999;
+
+    if(d>115||!clear){
+      enemyMove(dt);
+    }else{
+      tongueAttack(enemy,player,Math.atan2(dy,dx),true);
+    }
+  }
+
+  effects.forEach(e=>e.life-=dt);
+  effects=effects.filter(e=>e.life>0);
+
+  if(player.hp<=0||enemy.hp<=0){
+    gameOver=true;
+    clearAttack();
+    document.getElementById("resultText").textContent=
+      enemy.hp<=0?"승리!":"패배!";
+    document.getElementById("result").style.display="flex";
+  }
+}
+
+// 바닥
+function drawGround(){
+  const s=scale();
+
+  ctx.fillStyle="#456b36";
+  ctx.fillRect(0,0,W,H);
+
+  const a=project(0,0);
+  const b=project(world.width,world.height);
+
+  ctx.fillStyle="#74b747";
+  ctx.fillRect(a.x,a.y,b.x-a.x,b.y-a.y);
+
+  for(let i=0;i<180;i++){
+    const x=(i*137+43)%world.width;
+    const y=(i*79+21)%world.height;
+    const p=project(x,y);
+    ellipse(p.x,p.y,5*s,2*s,"#5d9d39");
+  }
+
+  const p=project(pond.x,pond.y);
+
+  ellipse(p.x,p.y,
+    (pond.rx+9)*s,(pond.ry+8)*s*tilt,"#568a39");
+  ellipse(p.x,p.y,
+    pond.rx*s,pond.ry*s*tilt,"#55c6ef");
+  ellipse(p.x-15*s,p.y-12*s,
+    pond.rx*s*0.8,pond.ry*s*0.45,"#76d8f5");
+
+  for(const [dx,dy] of [
+    [-85,-25],[55,25],[90,-35],[-35,45]
+  ]){
+    const q=project(pond.x+dx,pond.y+dy);
+    ellipse(q.x,q.y,20*s,12*s,"#3b963e");
+    ellipse(q.x-2*s,q.y-2*s,15*s,8*s,"#69bd4d");
+    ellipse(q.x,q.y-6*s,6*s,5*s,"#ff9fca");
+    ellipse(q.x,q.y-8*s,3*s,3*s,"#fff1b1");
+  }
+}
+
+// 다각형 그리기
+function polygon(points,color){
+  ctx.beginPath();
+  ctx.moveTo(points[0].x,points[0].y);
+  for(let i=1;i<points.length;i++){
+    ctx.lineTo(points[i].x,points[i].y);
+  }
+  ctx.closePath();
+  ctx.fillStyle=color;
+  ctx.fill();
+}
+
+// 입체 벽
+function drawWall(w){
+  const s=scale();
+  const h=38;
+
+  const a=project(w.x,w.y);
+  const b=project(w.x+w.w,w.y);
+  const c=project(w.x+w.w,w.y+w.h);
+  const d=project(w.x,w.y+w.h);
+
+  const A=project(w.x,w.y,h);
+  const B=project(w.x+w.w,w.y,h);
+  const C=project(w.x+w.w,w.y+w.h,h);
+  const D=project(w.x,w.y+w.h,h);
+
+  polygon([a,b,c,d],"#0003");
+  polygon([b,B,C,c],"#666575");
+  polygon([d,c,C,D],"#777586");
+  polygon([A,B,C,D],"#aaa9b8");
+
+  ctx.strokeStyle="#777586";
+  ctx.lineWidth=2*s;
+  ctx.beginPath();
+  ctx.moveTo(A.x,A.y);
+  ctx.lineTo(B.x,B.y);
+  ctx.lineTo(C.x,C.y);
+  ctx.lineTo(D.x,D.y);
+  ctx.closePath();
+  ctx.stroke();
+
+  const n=Math.max(1,Math.round(w.w/40));
+  for(let i=1;i<n;i++){
+    const x=w.x+w.w*i/n;
+    const p=project(x,w.y,h);
+    const q=project(x,w.y+w.h,h);
+    const r=project(x,w.y+w.h,0);
+    ctx.beginPath();
+    ctx.moveTo(p.x,p.y);
+    ctx.lineTo(q.x,q.y);
+    ctx.lineTo(r.x,r.y);
+    ctx.stroke();
+  }
+
+  const m=Math.max(1,Math.round(w.h/40));
+  for(let i=1;i<m;i++){
+    const y=w.y+w.h*i/m;
+    const p=project(w.x,y,h);
+    const q=project(w.x+w.w,y,h);
+    const r=project(w.x+w.w,y,0);
+    ctx.beginPath();
+    ctx.moveTo(p.x,p.y);
+    ctx.lineTo(q.x,q.y);
+    ctx.lineTo(r.x,r.y);
+    ctx.stroke();
+  }
+}
+
+// 풀숲 바닥
+function drawBushBase(b){
+  const s=scale();
+  const p=project(b.x+b.w/2,b.y+b.h/2);
+  ellipse(p.x,p.y,b.w*s/2,b.h*s*tilt/2,"#348b35");
+}
+
+// 풀잎
+function drawBush(b){
+  const s=scale();
+
+  for(let i=0;i<35;i++){
+    const x=b.x+12+(i*37)%(b.w-20);
+    const y=b.y+10+(i*23)%(b.h-16);
+    const p=project(x,y);
+
+    const height=(20+(i*13)%18)*s;
+    const width=9*s;
+
+    ctx.beginPath();
+    ctx.moveTo(p.x-width,p.y);
+    ctx.quadraticCurveTo(
+      p.x-width*1.5,p.y-height*0.6,
+      p.x+width*0.3,p.y-height
+    );
+    ctx.quadraticCurveTo(
+      p.x+width*1.5,p.y-height*0.4,
+      p.x+width,p.y
+    );
+    ctx.closePath();
+    ctx.fillStyle=[
+      "#3cae39","#59c83e","#279b37","#78d74c"
+    ][i%4];
+    ctx.fill();
+  }
+}
+
+// 개구리
+function drawFrog(c,isEnemy){
+  const s=scale();
+  const p=project(c.x,c.y);
+
+  const body=isEnemy?"#a56bd9":"#51c94d";
+  const dark=isEnemy?"#7142a3":"#258a32";
+  const light=isEnemy?"#d8a5ff":"#a4eb70";
+
+  const fx=Math.cos(c.angle);
+  const fy=Math.sin(c.angle);
+  const sx=-fy,sy=fx;
+
+  ctx.save();
+
+  if(inBush(c)&&!isEnemy)ctx.globalAlpha=0.55;
+
+  function part(side,front,z,rx,ry,color){
+    const q=project(
+      c.x+sx*side+fx*front,
+      c.y+sy*side+fy*front,z
+    );
+    ellipse(q.x,q.y,rx*s,ry*s,color);
+  }
+
+  ellipse(p.x,p.y,38*s,17*s,"#0004");
+  part(-23,-8,6,14,11,dark);
+  part(23,-8,6,14,11,dark);
+  part(0,0,22,30,26,dark);
+  part(0,0,29,28,25,body);
+  part(0,16,35,25,19,body);
+
+  for(const side of [-15,15]){
+    part(side,19,48,12,12,body);
+    part(side,22,50,8,8,"white");
+    part(side,25,51,4,5,"#222");
+  }
+
+  part(0,-17,37,15,10,dark);
+  part(0,-17,40,11,7,light);
+
+  const bw=75*s,bh=8*s;
+  const bx=p.x-bw/2,by=p.y-77*s;
+
+  ctx.fillStyle="#222";
+  ctx.fillRect(bx-2,by-2,bw+4,bh+4);
+  ctx.fillStyle="#555";
+  ctx.fillRect(bx,by,bw,bh);
+  ctx.fillStyle=isEnemy?"#ff4545":"#4dff65";
+  ctx.fillRect(bx,by,bw*c.hp/100,bh);
+
+  ctx.fillStyle="white";
+  ctx.font="bold "+Math.max(10,14*s)+"px Arial";
+  ctx.textAlign="center";
+  ctx.fillText(isEnemy?"ENEMY":"YOU",p.x,by-5*s);
+
+  ctx.restore();
+}
+
+// 혀 공격 애니메이션
+function drawTongues(){
+  const s=scale();
+
+  for(const e of effects){
+    const progress=1-e.life/e.maxLife;
+    const length=e.range*Math.sin(progress*Math.PI);
+    const fx=Math.cos(e.angle);
+    const fy=Math.sin(e.angle);
+
+    const a=project(e.x+fx*15,e.y+fy*15,28);
+    const b=project(
+      e.x+fx*length,
+      e.y+fy*length,25
+    );
+
+    ctx.lineCap="round";
+    ctx.beginPath();
+    ctx.moveTo(a.x,a.y);
+    ctx.lineTo(b.x,b.y);
+    ctx.strokeStyle="#b53668";
+    ctx.lineWidth=17*s;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(a.x,a.y);
+    ctx.lineTo(b.x,b.y);
+    ctx.strokeStyle="#ff82a8";
+    ctx.lineWidth=11*s;
+    ctx.stroke();
+
+    ellipse(b.x,b.y,13*s,10*s,"#ff9bb9");
+  }
+}
+
+function controls(){
+  const r=Math.min(58,H*0.17);
+  return{
+    jx:r+24,jy:H-r-20,jr:r,
+    ax:W-r-25,ay:H-r-20,ar:r
+  };
+}
+
+// 조준 표시
+function drawAim(){
+  if(!attack.aiming)return;
+
+  const s=scale();
+  const angle=getAimAngle();
+  const fx=Math.cos(angle);
+  const fy=Math.sin(angle);
+  const sx=-fy,sy=fx;
+  const half=attackWidth/2;
+  const range=attackRange+20;
+
+  function corner(front,side){
+    return project(
+      player.x+fx*front+sx*side,
+      player.y+fy*front+sy*side
+    );
+  }
+
+  const points=[
+    corner(0,-half),
+    corner(range,-half),
+    corner(range,half),
+    corner(0,half)
+  ];
+
+  polygon(points,"#fff59b66");
+  ctx.strokeStyle="#fff59b";
+  ctx.lineWidth=2*s;
+  ctx.stroke();
+}
+
+// 조이스틱과 공격 버튼
+function drawControls(){
+  const c=controls();
+
+  ellipse(c.jx,c.jy,c.jr,c.jr,"#0004");
+  ellipse(
+    c.jx+joy.x*c.jr*0.65,
+    c.jy+joy.y*c.jr*0.65,
+    c.jr*0.42,c.jr*0.42,"#ffffffaa"
+  );
+
+  ellipse(c.ax,c.ay,c.ar,c.ar,"#7d251d99");
+  ellipse(c.ax,c.ay,c.ar*0.82,c.ar*0.82,"#f05a35dd");
+
+  ctx.fillStyle="white";
+  ctx.textAlign="center";
+  ctx.textBaseline="middle";
+  ctx.font="bold "+c.ar*0.43+"px Arial";
+  ctx.fillText("공격",c.ax,c.ay);
+  ctx.textBaseline="alphabetic";
+
+  if(player.cooldown>0){
+    ctx.beginPath();
+    ctx.arc(
+      c.ax,c.ay,c.ar-3,
+      -Math.PI/2,
+      -Math.PI/2+Math.PI*2*player.cooldown/attackCooldown
+    );
+    ctx.strokeStyle="white";
+    ctx.lineWidth=4;
+    ctx.stroke();
+  }
+
+  if(attack.aiming&&attack.manual){
+    ellipse(
+      c.ax+attack.dx*c.ar*0.8,
+      c.ay+attack.dy*c.ar*0.8,
+      c.ar*0.35,c.ar*0.35,"#ffffffaa"
+    );
+  }
+}
+
+function setJoy(x,y){
+  const c=controls();
+  let dx=(x-c.jx)/(c.jr*0.65);
+  let dy=(y-c.jy)/(c.jr*0.65);
+  const len=Math.hypot(dx,dy);
+
+  if(len>1){
+    dx/=len;
+    dy/=len;
+  }
+  joy.x=dx;
+  joy.y=dy;
+}
+
+function updateAim(e){
+  let dx=e.clientX-attack.startX;
+  let dy=e.clientY-attack.startY;
+  const len=Math.hypot(dx,dy);
+
+  if(len>dragThreshold)attack.manual=true;
+  if(!attack.manual)return;
+
+  const max=controls().ar*0.8;
+  if(len>max){
+    dx=dx/len*max;
+    dy=dy/len*max;
+  }
+
+  attack.dx=dx/max;
+  attack.dy=dy/max;
+}
+
+function clearAttack(){
+  attack.id=null;
+  attack.aiming=false;
+  attack.manual=false;
+  attack.dx=0;
+  attack.dy=0;
+}
+
+// 터치 시작
+canvas.addEventListener("pointerdown",e=>{
+  e.preventDefault();
+  if(gameOver)return;
+
+  const c=controls();
+
+  if(joy.id===null&&
+    Math.hypot(e.clientX-c.jx,e.clientY-c.jy)<c.jr*1.5){
+
+    joy.id=e.pointerId;
+    canvas.setPointerCapture(e.pointerId);
+    setJoy(e.clientX,e.clientY);
+    return;
+  }
+
+  if(attack.id===null&&
+    Math.hypot(e.clientX-c.ax,e.clientY-c.ay)<c.ar*1.5){
+
+    attack.id=e.pointerId;
+    attack.aiming=true;
+    attack.manual=false;
+    attack.dx=0;
+    attack.dy=0;
+    attack.startX=e.clientX;
+    attack.startY=e.clientY;
+
+    canvas.setPointerCapture(e.pointerId);
+  }
+});
+
+canvas.addEventListener("pointermove",e=>{
+  if(e.pointerId===joy.id){
+    setJoy(e.clientX,e.clientY);
+  }
+  if(e.pointerId===attack.id){
+    updateAim(e);
+  }
+});
+
+canvas.addEventListener("pointerup",e=>{
+  if(e.pointerId===joy.id){
+    joy.id=null;
+    joy.x=0;
+    joy.y=0;
+  }
+
+  if(e.pointerId===attack.id){
+    updateAim(e);
+    firePlayer();
+    clearAttack();
+  }
+});
+
+function cancel(e){
+  if(e.pointerId===joy.id){
+    joy.id=null;
+    joy.x=0;
+    joy.y=0;
+  }
+  if(e.pointerId===attack.id){
+    clearAttack();
+  }
+}
+
+canvas.addEventListener("pointercancel",cancel);
+canvas.addEventListener("lostpointercapture",cancel);
+
+// 전체 화면
+document.getElementById("fullscreen").onclick=async()=>{
+  try{
+    if(!document.fullscreenElement){
+      await document.documentElement.requestFullscreen();
+      if(screen.orientation&&screen.orientation.lock){
+        try{
+          await screen.orientation.lock("landscape");
+        }catch(e){}
+      }
+    }else{
+      await document.exitFullscreen();
+    }
+  }catch(e){}
+};
+
+document.getElementById("restart").onclick=reset;
+
+// 화면 그리기
+function draw(){
+  ctx.clearRect(0,0,W,H);
+  drawGround();
+
+  bushes.forEach(drawBushBase);
+  drawAim();
+
+  const objects=[];
+
+  walls.forEach(w=>{
+    objects.push({
+      y:w.y+w.h,
+      draw:()=>drawWall(w)
+    });
+  });
+
+  bushes.forEach(b=>{
+    objects.push({
+      y:b.y+b.h,
+      draw:()=>drawBush(b)
+    });
+  });
+
+  if(player.hp>0){
+    objects.push({
+      y:player.y,
+      draw:()=>drawFrog(player,false)
+    });
+  }
+
+  if(enemy.hp>0&&visible(player,enemy)){
+    objects.push({
+      y:enemy.y,
+      draw:()=>drawFrog(enemy,true)
+    });
+  }
+
+  objects.sort((a,b)=>a.y-b.y);
+  objects.forEach(o=>o.draw());
+
+  drawTongues();
+  drawControls();
+}
+
+function loop(time){
+  const dt=Math.min((time-lastTime)/1000||0,0.05);
+  lastTime=time;
+  update(dt);
+  draw();
+  requestAnimationFrame(loop);
+}
+
+reset();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
