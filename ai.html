@@ -605,46 +605,71 @@ function setAim(x,y) {
   attack.dy = dy;
 }
 
+let attackStartX = 0;
+let attackStartY = 0;
+let manualAim = false;
+
+function updateAttackAim(e) {
+  const c = controls();
+
+  const dx = e.clientX - attackStartX;
+  const dy = e.clientY - attackStartY;
+
+  // 일정 거리 이상 드래그할 때만 수동 조준
+  if (Math.hypot(dx, dy) > 15) {
+    manualAim = true;
+  }
+
+  if (manualAim) {
+    setAim(c.ax + dx, c.ay + dy);
+  }
+}
+
 // 터치 시작
-canvas.addEventListener("pointerdown",e=>{
+canvas.addEventListener("pointerdown", e => {
   e.preventDefault();
   if (gameOver) return;
 
   const c = controls();
 
-  if (joy.id === null &&
-      Math.hypot(e.clientX-c.jx,e.clientY-c.jy)<c.jr*1.5) {
-
+  if (
+    joy.id === null &&
+    Math.hypot(e.clientX-c.jx, e.clientY-c.jy)<c.jr*1.5
+  ) {
     joy.id = e.pointerId;
     canvas.setPointerCapture(e.pointerId);
-    setJoy(e.clientX,e.clientY);
+    setJoy(e.clientX, e.clientY);
 
   } else if (
     attack.id === null &&
-    Math.hypot(e.clientX-c.ax,e.clientY-c.ay)<c.ar*1.5
+    Math.hypot(e.clientX-c.ax, e.clientY-c.ay)<c.ar*1.5
   ) {
     attack.id = e.pointerId;
     attack.aiming = true;
     attack.dx = 0;
     attack.dy = 0;
 
+    attackStartX = e.clientX;
+    attackStartY = e.clientY;
+    manualAim = false;
+
     canvas.setPointerCapture(e.pointerId);
   }
 });
 
-// 드래그 조준
-canvas.addEventListener("pointermove",e=>{
+// 이동 및 조준
+canvas.addEventListener("pointermove", e => {
   if (e.pointerId === joy.id) {
-    setJoy(e.clientX,e.clientY);
+    setJoy(e.clientX, e.clientY);
   }
 
   if (e.pointerId === attack.id) {
-    setAim(e.clientX,e.clientY);
+    updateAttackAim(e);
   }
 });
 
 // 손을 떼면 공격
-canvas.addEventListener("pointerup",e=>{
+canvas.addEventListener("pointerup", e => {
   if (e.pointerId === joy.id) {
     joy.id = null;
     joy.x = 0;
@@ -652,7 +677,13 @@ canvas.addEventListener("pointerup",e=>{
   }
 
   if (e.pointerId === attack.id) {
-    setAim(e.clientX,e.clientY);
+    updateAttackAim(e);
+
+    // 짧은 터치는 자동 조준
+    if (!manualAim) {
+      attack.dx = 0;
+      attack.dy = 0;
+    }
 
     firePlayer();
 
@@ -660,10 +691,9 @@ canvas.addEventListener("pointerup",e=>{
     attack.aiming = false;
     attack.dx = 0;
     attack.dy = 0;
+    manualAim = false;
   }
-});
-
-function cancel(e) {
+}); {
   if (e.pointerId === joy.id) {
     joy.id = null;
     joy.x = 0;
