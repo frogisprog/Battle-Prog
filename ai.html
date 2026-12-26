@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>배틀프로그</title>
+<style>
+*{box-sizing:border-box;touch-action:none;user-select:none}
+body{margin:0;overflow:hidden;background:#87ceeb;font-family:Arial,sans-serif}
+canvas{display:block}
+#menu{position:fixed;inset:0;z-index:10;background:#17354bea;display:flex;align-items:center;justify-content:center;flex-direction:column;color:white}
+h1{font-size:36px;margin:8px}
+#choices{display:flex;gap:16px}
+.choice{border:3px solid white;border-radius:18px;padding:18px 30px;background:#287c54;color:white;font-size:22px;font-weight:bold}
+.choice:nth-child(2){background:#2966a1}
+#hud{position:fixed;top:10px;left:50%;transform:translateX(-50%);width:55%;color:white;text-align:center;pointer-events:none}
+.bar{height:17px;background:#333;border:2px solid #fff;border-radius:8px;overflow:hidden;margin:3px 0}
+.fill{height:100%;background:#52e66c;width:100%}
+#enemyFill{background:#ff5555}
+#superFill{background:#ffce36}
+#stick{position:fixed;left:6%;bottom:7%;width:120px;height:120px;border-radius:50%;background:#ffffff35;border:3px solid #ffffff90}
+#knob{position:absolute;width:48px;height:48px;border-radius:50%;background:#ffffffa0;left:33px;top:33px}
+.action{position:fixed;border-radius:50%;color:white;font-weight:bold;border:3px solid white;box-shadow:0 4px 0 #0005}
+#attack{right:5%;bottom:7%;width:100px;height:100px;background:#e65036;font-size:21px}
+#ult{right:20%;bottom:17%;width:65px;height:65px;background:#e9aa16;font-size:13px}
+#result{position:fixed;inset:0;display:none;align-items:center;justify-content:center;flex-direction:column;background:#0009;color:white;z-index:8}
+#result button{padding:14px 30px;border:0;border-radius:12px;font-size:20px}
+#hint{position:fixed;bottom:2%;width:100%;text-align:center;color:white;font-size:12px;pointer-events:none}
+@media(max-height:450px){#stick{width:95px;height:95px}#knob{width:38px;height:38px;left:26px;top:26px}#attack{width:80px;height:80px}#ult{width:53px;height:53px}h1{font-size:25px}.choice{padding:10px 24px}}
+</style>
+</head>
+<body>
+<div id="menu">
+<h1>배틀프로그</h1>
+<p>캐릭터를 선택해!</p>
+<div id="choices">
+<button class="choice" onclick="start('frog')">🐸 개굴</button>
+<button class="choice" onclick="start('penguin')">🐧 펭펭</button>
+</div>
+</div>
+
+<div id="hud">
+<div id="pname"></div>
+<div class="bar"><div class="fill" id="hpFill"></div></div>
+<div id="pHp"></div>
+<div class="bar"><div class="fill" id="superFill"></div></div>
+<div id="ename"></div>
+<div class="bar"><div class="fill" id="enemyFill"></div></div>
+</div>
+<div id="stick"><div id="knob"></div></div>
+<button class="action" id="attack">공격</button>
+<button class="action" id="ult">궁극기</button>
+<div id="hint">왼쪽 이동 · 오른쪽 공격 버튼을 끌어서 조준</div>
+<div id="result"><h1 id="resultText"></h1><button onclick="location.reload()">다시 하기</button></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.min.js"></script>
+<script>
+let scene=new THREE.Scene();
+scene.background=new THREE.Color(0x9bdcf2);
+let camera=new THREE.OrthographicCamera(-20,20,12,-12,0.1,200);
+let renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth,innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+document.body.prepend(renderer.domElement);
+scene.add(new THREE.HemisphereLight(0xffffff,0x78905a,2.1));
+let sun=new THREE.DirectionalLight(0xffffff,2.1);
+sun.position.set(12,25,10);scene.add(sun);
+
+const $=id=>document.getElementById(id);
+const V=(x=0,y=0,z=0)=>new THREE.Vector3(x,y,z);
+const mat=c=>new THREE.MeshStandardMaterial({color:c});
+function mesh(g,c,parent=scene){
+ let m=new THREE.Mesh(g,mat(c));parent.add(m);return m;
+}
+function ball(parent,c,x,y,z,sx,sy,sz){
+ let m=mesh(new THREE.SphereGeometry(1,20,16),c,parent);
+ m.position.set(x,y,z);m.scale.set(sx,sy,sz);return m;
+}
+function box(parent,c,x,y,z,sx,sy,sz){
+ let m=mesh(new THREE.BoxGeometry(sx,sy,sz),c,parent);
+ m.position.set(x,y,z);return m;
+}
+function disk(parent,c,x,y,z,r){
+ let m=mesh(new THREE.CircleGeometry(r,48),c,parent);
+ m.rotation.x=-Math.PI/2;m.position.set(x,y,z);return m;
+}
+let ground=box(scene,0x83bd55,0,-0.3,0,36,0.5,28);
+box(scene,0x557e3a,0,-0.6,0,36.4,0.3,28.4);
+
+let walls=[];
+function wall(x,z,w,d){
+ box(scene,0x86643f,x,0.65,z,w,1.3,d);
+ box(scene,0xa98a58,x,1.32,z,w+0.1,0.18,d+0.1);
+ walls.push({x,z,w,d});
+}
+function pond(x,z,rx,rz){
+ let edge=disk(scene,0xd2ba75,x,0.01,z,1);
+ edge.scale.set(rx+0.25,rz+0.25,1);
+ let water=disk(scene,0x43b9dc,x,0.03,z,1);
+ water.scale.set(rx,rz,1);
+ for(let i=0;i<5;i++){
+ let a=i*1.7;
+ ball(scene,0x65ac48,x+Math.cos(a)*rx*.7,.07,z+Math.sin(a)*rz*.7,.4,.04,.35);
+ }
+}
+pond(-11,-8,4.5,3);
+pond(11,8,4.5,3);
+wall(-6,-3,4,1.2);wall(6,3,4,1.2);
+wall(-10,5,1.3,3.5);wall(10,-5,1.3,3.5);
+wall(0,-9,3.5,1.2);wall(0,9,3.5,1.2);
+for(let i=0;i<60;i++){
+ let x=(Math.random()-.5)*34,z=(Math.random()-.5)*26;
+ if(Math.abs(x)>15||Math.abs(z)>12){
+ ball(scene,0x579b38,x,.13,z,.4,.22,.4);
+ }
+}
+
+function makeFrog(){
+ let g=new THREE.Group();
+ ball(g,0x55bd36,0,.72,0,.67,.7,.53);
+ ball(g,0xb8e777,0,.64,.39,.45,.49,.2);
+ ball(g,0x63ce42,0,1.28,.12,.76,.46,.55);
+ for(let s of [-1,1]){
+ ball(g,0x63ce42,s*.39,1.62,.24,.28,.29,.27);
+ ball(g,0xffffff,s*.39,1.69,.43,.19,.19,.14);
+ ball(g,0x202b23,s*.39,1.69,.55,.09,.11,.06);
+ ball(g,0x55bd36,s*.63,.75,.02,.2,.39,.22);
+ ball(g,0x409a2a,s*.38,.16,.14,.32,.16,.39);
+ }
+ return g;
+}
+function makePenguin(){
+ let g=new THREE.Group();
+ // 둥근 검은색 몸통과 흰 배
+ ball(g,0x202d40,0,.78,0,.58,.79,.48);
+ ball(g,0xf5f5e9,0,.75,.35,.43,.59,.18);
+ // 둥근 머리
+ ball(g,0x202d40,0,1.4,.05,.57,.5,.48);
+ // 얼굴의 하얀 무늬
+ for(let s of [-1,1]){
+ ball(g,0xf5f5e9,s*.24,1.38,.39,.22,.28,.13);
+ ball(g,0x17212c,s*.23,1.49,.51,.085,.11,.065);
+ ball(g,0xffffff,s*.23+.025,1.53,.565,.025,.03,.02);
+ // 짧고 납작한 펭귄 날개
+ let wing=ball(g,0x263448,s*.56,.8,0,.16,.42,.22);
+ wing.rotation.z=s*.18;
+ // 주황색 발
+ ball(g,0xf4a32a,s*.28,.12,.21,.26,.13,.37);
+ }
+ // 짧은 주황색 부리
+ let beak=mesh(new THREE.ConeGeometry(.19,.32,4),0xffa51e,g);
+ beak.rotation.x=Math.PI/2;
+ beak.position.set(0,1.27,.59);
+ // 꼬리
+ ball(g,0x202d40,0,.31,-.43,.25,.15,.3);
+ return g;
+}
+const stats={
+ frog:{name:"개굴",hp:5000,damage:700,range:3.6,speed:3.5},
+ penguin:{name:"펭펭",hp:4200,damage:800,range:1.8,speed:3.8}
+};
+let player,enemy,running=false,ended=false;
+let effects=[],joy=V(),aim=V(0,0,1),aiming=false,aimPointer=-1;
+let stickPointer=-1,attackHeld=false,attackPointer=-1;
+let last=performance.now(),time=0,aiClock=0;
+function actor(type,x,z,enemySide){
+ let data=stats[type];
+ let g=type==="frog"?makeFrog():makePenguin();
+ scene.add(g);g.position.set(x,0,z);
+ let ring=disk(scene,enemySide?0xff4d4d:0x50baff,x,.06,z,.75);
+ return {type,g,ring,hp:data.hp,max:data.hp,cd:0,charge:0,
+ lastHit:0,dir:V(0,0,1),side:enemySide,move:0};
+}
+function start(type){
+ $("menu").style.display="none";
+ player=actor(type,-5,3,false);
+ enemy=actor(type==="frog"?"penguin":"frog",5,-3,true);
+ $("pname").textContent=stats[player.type].name;
+ $("ename").textContent=stats[enemy.type].name;
+ running=true;ended=false;time=0;last=performance.now();
+}
+function blocked(x,z,r=.4){
+ if(x<-17.4||x>17.4||z<-13.4||z>13.4)return true;
+ return walls.some(w=>Math.abs(x-w.x)<w.w/2+r&&Math.abs(z-w.z)<w.d/2+r);
+}
+function move(a,dir,dist){
+ let p=a.g.position;
+ let x=p.x+dir.x*dist,z=p.z+dir.z*dist;
+ if(!blocked(x,p.z))p.x=x;
+ if(!blocked(p.x,z))p.z=z;
+}
+function face(a,d){
+ if(d.lengthSq()<.001)return;
+ a.dir.copy(d).normalize();
+ a.g.rotation.y=Math.atan2(a.dir.x,a.dir.z);
+}
+function clear(a,b){
+ let d=b.clone().sub(a);
+ for(let i=1;i<20;i++){
+ let p=a.clone().addScaledVector(d,i/20);
+ if(blocked(p.x,p.z,.05))return false;
+ }
+ return true;
+}
+function seen(a,b){return true}
+function fxLine(a,dir,range,color,width){
+ let g=new THREE.Group();scene.add(g);
+ let m=box(g,color,0,.75,range/2,width,.16,range);
+ g.position.set(a.g.position.x,0,a.g.position.z);
+ g.rotation.y=Math.atan2(dir.x,dir.z);
+ effects.push({g,life:.19,max:.19});
+}
+function hit(a,damage){
+ if(a.hp<=0)return;
+ a.hp=Math.max(0,a.hp-damage);a.lastHit=time;
+ if(a.hp===0)finish(a===enemy);
+}
+function attack(a,b,d){
+ if(a.cd>0||ended)return;
+ face(a,d);a.cd=.65;
+ let st=stats[a.type];
+ fxLine(a,d,st.range,a.type==="frog"?0xff7599:0x94eaff,a.type==="frog"?.75:.65);
+ let delta=b.g.position.clone().sub(a.g.position);delta.y=0;
+ let forward=delta.dot(d);
+ let side=Math.abs(delta.x*d.z-delta.z*d.x);
+ if(forward>0&&forward<st.range+.45&&side<.7&&clear(a.g.position,b.g.position)){
+ hit(b,st.damage);a.charge=Math.min(100,a.charge+25);
+ }
+}
+function ringEffect(x,z,r,c){
+ let m=new THREE.Mesh(new THREE.RingGeometry(r*.8,r,48),new THREE.MeshBasicMaterial({color:c,transparent:true,opacity:.8,side:THREE.DoubleSide}));
+ m.rotation.x=-Math.PI/2;m.position.set(x,.12,z);scene.add(m);
+ effects.push({g:m,life:.4,max:.4});
+}
+function ultimate(a,b,d){
+ if(a.charge<100||ended)return;
+ a.charge=0;face(a,d);
+ if(a.type==="frog"){
+ let start=a.g.position.clone();
+ let count=0;
+ a.jump={dir:d.clone(),step:0,t:0,start};
+ }else{
+ a.dash={dir:d.clone(),t:0,hit:false};
+ }
+}
+function finish(win){
+ ended=true;attackHeld=false;
+ $("resultText").textContent=win?"승리!":"패배!";
+ $("result").style.display="flex";
+}
+function updateAbility(a,b,dt){
+ if(a.jump){
+ let j=a.jump;
+ j.t+=dt;
+ let p=Math.min(1,j.t/.45);
+ let pos=a.g.position;
+ let nx=j.start.x+j.dir.x*3.3*p,nz=j.start.z+j.dir.z*3.3*p;
+ if(!blocked(nx,nz,.35)){pos.x=nx;pos.z=nz}
+ pos.y=Math.sin(p*Math.PI)*2.2;
+ if(p>=1){
+ pos.y=0;ringEffect(pos.x,pos.z,1.8,0x7cfa65);
+ if(pos.distanceTo(b.g.position)<2)hit(b,1000);
+ j.step++;
+ if(j.step>=2)a.jump=null;
+ else{j.t=-1;j.start=pos.clone()}
+ }else if(j.t<0){
+ pos.y=0;
+ if(j.t>=0){j.t=0}
+ }
+ }
+ if(a.dash){
+ let j=a.dash;j.t+=dt;
+ move(a,j.dir,dt*9);
+ ringEffect(a.g.position.x,a.g.position.z,.65,0x78dfff);
+ if(!j.hit&&a.g.position.distanceTo(b.g.position)<1.5){
+ hit(b,1200);j.hit=true;
+ }
+ if(j.t>.45)a.dash=null;
+ }
+}
+function norm(x,z){let d=V(x,0,z);return d.lengthSq()?d.normalize():V(0,0,1)}
+function update(a,b,dt){
+ a.cd=Math.max(0,a.cd-dt);
+ if(time-a.lastHit>4&&a.hp<a.max)a.hp=Math.min(a.max,a.hp+300*dt);
+ updateAbility(a,b,dt);
+ if(a.jump||a.dash)return;
+ if(a.side){
+ let delta=b.g.position.clone().sub(a.g.position);delta.y=0;
+ let dist=delta.length(),d=delta.normalize();
+ face(a,d);
+ if(dist>stats[a.type].range*.8||!clear(a.g.position,b.g.position)){
+ let m=d.clone();
+ if(blocked(a.g.position.x+m.x*.8,a.g.position.z+m.z*.8)){
+ m=V(-d.z,0,d.x);
+ }
+ move(a,m,stats[a.type].speed*dt*.72);
+ }else if(a.cd<=0)attack(a,b,d);
+ if(a.charge>=100&&dist<4)ultimate(a,b,d);
+ }else{
+ if(joy.lengthSq()>.01){
+ move(a,joy,stats[a.type].speed*dt);
+ if(!aiming)face(a,joy);
+ }
+ if(attackHeld&&a.cd<=0){
+ let d=aiming?aim:b.g.position.clone().sub(a.g.position);
+ d.y=0;d.normalize();attack(a,b,d);
+ }
+ }
+}
+function sync(a){
+ a.ring.position.set(a.g.position.x,.06,a.g.position.z);
+}
+function frame(now){
+ requestAnimationFrame(frame);
+ let dt=Math.min(.04,(now-last)/1000);last=now;
+ if(running&&!ended){
+ time+=dt;
+ update(player,enemy,dt);
+ if(!ended)update(enemy,player,dt);
+ sync(player);sync(enemy);
+ let p=player.g.position;
+ camera.position.set(p.x,26,p.z+7);
+ camera.lookAt(p.x,0,p.z);
+ $("hpFill").style.width=100*player.hp/player.max+"%";
+ $("enemyFill").style.width=100*enemy.hp/enemy.max+"%";
+ $("superFill").style.width=player.charge+"%";
+ $("pHp").textContent=Math.ceil(player.hp)+" / "+player.max;
+ $("ult").style.opacity=player.charge>=100?1:.55;
+ }
+ for(let i=effects.length-1;i>=0;i--){
+ let e=effects[i];e.life-=dt;
+ if(e.life<=0){scene.remove(e.g);effects.splice(i,1)}
+ }
+ renderer.render(scene,camera);
+}
+function resize(){
+ renderer.setSize(innerWidth,innerHeight);
+ let aspect=innerWidth/innerHeight;
+ let h=12;
+ camera.left=-h*aspect;camera.right=h*aspect;
+ camera.top=h;camera.bottom=-h;camera.updateProjectionMatrix();
+}
+addEventListener("resize",resize);resize();
+camera.position.set(0,26,7);camera.lookAt(0,0,0);
+requestAnimationFrame(frame);
+
+function stickMove(e){
+ let r=$("stick").getBoundingClientRect();
+ let x=e.clientX-r.left-r.width/2,y=e.clientY-r.top-r.height/2;
+ let max=r.width*.32,len=Math.hypot(x,y);
+ if(len>max){x*=max/len;y*=max/len}
+ $("knob").style.left=(r.width/2-$("knob").offsetWidth/2+x)+"px";
+ $("knob").style.top=(r.height/2-$("knob").offsetHeight/2+y)+"px";
+ joy.set(x/max,0,y/max);
+}
+$("stick").onpointerdown=e=>{
+ stickPointer=e.pointerId;$("stick").setPointerCapture(e.pointerId);stickMove(e);
+};
+$("stick").onpointermove=e=>{if(e.pointerId===stickPointer)stickMove(e)};
+function resetStick(){
+ stickPointer=-1;joy.set(0,0,0);
+ $("knob").style.left="calc(50% - "+$("knob").offsetWidth/2+"px)";
+ $("knob").style.top="calc(50% - "+$("knob").offsetHeight/2+"px)";
+}
+$("stick").onpointerup=resetStick;$("stick").onpointercancel=resetStick;
+let ax=0,ay=0;
+function aimMove(e){
+ let dx=e.clientX-ax,dy=e.clientY-ay;
+ if(Math.hypot(dx,dy)>8){
+ aim=norm(dx,dy);aiming=true;
+ if(player)face(player,aim);
+ }
+}
+$("attack").onpointerdown=e=>{
+ if(!running||ended)return;
+ attackPointer=e.pointerId;ax=e.clientX;ay=e.clientY;
+ $("attack").setPointerCapture(e.pointerId);
+ aiming=false;attackHeld=true;
+};
+$("attack").onpointermove=e=>{
+ if(e.pointerId===attackPointer)aimMove(e);
+};
+$("attack").onpointerup=e=>{
+ if(e.pointerId!==attackPointer)return;
+ if(running&&!ended){
+ let d=aiming?aim:enemy.g.position.clone().sub(player.g.position);
+ d.y=0;d.normalize();attack(player,enemy,d);
+ }
+ attackHeld=false;aiming=false;attackPointer=-1;
+};
+$("attack").onpointercancel=()=>{
+ attackHeld=false;aiming=false;attackPointer=-1;
+};
+let ux=0,uy=0,ud=V(0,0,1),up=-1;
+$("ult").onpointerdown=e=>{
+ if(!running||ended)return;
+ up=e.pointerId;ux=e.clientX;uy=e.clientY;
+ $("ult").setPointerCapture(e.pointerId);
+ ud=enemy.g.position.clone().sub(player.g.position);
+ ud.y=0;ud.normalize();
+};
+$("ult").onpointermove=e=>{
+ if(e.pointerId===up&&Math.hypot(e.clientX-ux,e.clientY-uy)>8)
+ ud=norm(e.clientX-ux,e.clientY-uy);
+};
+$("ult").onpointerup=e=>{
+ if(e.pointerId===up&&running&&!ended)ultimate(player,enemy,ud);
+ up=-1;
+};
+$("ult").onpointercancel=()=>{up=-1};
+</script>
+</body>
+</html>
